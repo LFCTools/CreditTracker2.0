@@ -33,3 +33,10 @@ After major updates, if you don’t see changes:
 
 ## Account management
 Use the **Edit** and **Delete** buttons under the Account selector to rename an account and set AutoCup toggles, or remove an account.
+
+## Cloud save (sync codes)
+Members' data is also saved to the cloud so clearing the browser doesn't lose it.
+- Each member gets a code like `KOP-XXXX-XXXX-XXXX` (shown once, and always under Profile → Data & Backup).
+- To restore: **Restore from a code** on the Setup screen or under Data & Backup.
+- Backend: `netlify/functions/sync.mjs` (Netlify Function + Netlify Blobs). Codes are stored only as a hash.
+- `netlify.toml` copies the app into `dist/` and deploys the function, so Netlify must build from this repo.

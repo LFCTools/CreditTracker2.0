@@ -396,6 +396,9 @@ dialog.modal[open] {
   from { opacity: 0; transform: scale(0.9) translateY(20px); }
   to { opacity: 1; transform: scale(1) translateY(0); }
 }
+.syncCode{ font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size:18px; font-weight:800; letter-spacing:1px; margin-top:4px; user-select:all; }
+.syncCodeBig{ font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size:22px; font-weight:800; letter-spacing:1px; text-align:center; padding:14px; margin:12px 0; border-radius:14px; background: rgba(255,255,255,.06); user-select:all; }
+.item.cloudSyncBox{ display:block !important; margin-top:14px; }
 dialog.modal::backdrop{
   background: rgba(0,0,0,.7);
   backdrop-filter: blur(5px);
@@ -719,6 +722,8 @@ dialog.modal::backdrop{
       <section class="card">
         <div class="label" style="margin-top:0;">Add account details below</div>
         <div class="hint">Set up the accounts you want to track. Include AutoCup and season, then click save.</div>
+        <div class="hint" style="margin-top:10px;">Used the tracker before? Get your data back with your sync code.</div>
+        <button id="btnSetupRestore" class="btn sm" style="margin-top:8px;">Restore from a code</button>
       </section>
 
       <section class="card">
@@ -1120,6 +1125,20 @@ dialog.modal::backdrop{
           </label>
         </div>
         <div class="hint">“JSON” is best for restoring exactly. “CSV” is for spreadsheets.</div>
+
+        <div class="item cloudSyncBox">
+          <div class="label" style="margin-top:0;">☁️ Cloud save</div>
+          <div class="hint">Your tracker saves to the cloud automatically, so clearing your browser won't lose it.</div>
+          <div data-cloud-has-code class="hidden" style="margin-top:10px;">
+            <div class="fieldLabel" style="margin-left:0;">Your sync code</div>
+            <div id="cloudSyncCode" class="syncCode"></div>
+          </div>
+          <div id="cloudSyncStatus" class="hint" style="margin-top:6px;"></div>
+          <div class="row gap wrap" style="margin-top:10px;">
+            <button id="btnCloudCopy" class="btn sm" data-cloud-has-code>Copy code</button>
+            <button id="btnCloudRestore" class="btn ghost sm">Restore from a code</button>
+          </div>
+        </div>
       </section>
 
       <section class="card settingsSection">
@@ -1256,6 +1275,21 @@ dialog.modal::backdrop{
     <div class="row gap wrap" style="margin-top:14px;">
       <button type="button" class="btn primary" id="btnSaveAccountSettings">Save</button>
       <button type="button" class="btn ghost" id="btnCancelAccountSettings">Cancel</button>
+    </div>
+  </div>
+</dialog>
+
+<dialog id="syncModal" class="modal hidden">
+  <div class="modalInner">
+    <div class="modalHeader">
+      <div class="modalTitle" id="syncModalTitle">Cloud save</div>
+    </div>
+    <div class="hr"></div>
+    <div class="label" id="syncModalBody" style="font-weight:500;font-size:16px;line-height:1.4;"></div>
+    <input id="syncModalInput" class="input hidden" style="margin-top:12px;text-transform:uppercase;" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="KOP-XXXX-XXXX-XXXX" />
+    <div class="row gap wrap" style="margin-top:14px;">
+      <button type="button" class="btn primary" id="btnSyncModalOk">OK</button>
+      <button type="button" class="btn ghost" id="btnSyncModalCancel">Cancel</button>
     </div>
   </div>
 </dialog>
@@ -1646,6 +1680,7 @@ function load() {
 
 function save() {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(state.data));
+  try { CloudSync.onLocalSave(); } catch (e) {}
 }
 
 function activeSeasonId() {
@@ -2751,7 +2786,9 @@ function toggleTheme() {
 function init() {
   if (window.__THLFC_INITED) return;
   window.__THLFC_INITED = true;
+  preCloudSafetyBackup();
   load();
+  requestPersistentStorage();
   ensureFirstSeen();
   setupPWA();
   bindEvents();
@@ -2773,6 +2810,7 @@ function init() {
     setView("dash");
   }
   showBackupNudge();
+  try { CloudSync.bindUI(); CloudSync.start(); } catch (e) { console.error("Cloud save", e); }
 
   if (!state.data.accounts || state.data.accounts.length === 0) {
     setView("setup");
@@ -3756,6 +3794,338 @@ function populateAllSeasonSelects(){
   document.querySelectorAll('select.seasonSelect, select[data-role="season"]').forEach(populateSeasonSelect);
 }
 
+
+
+/* ---------- Cloud save (sync code) ---------- */
+// Keeps a copy of the tracker in the cloud so clearing the browser doesn't lose it.
+// The phone's own copy is always saved first; the cloud copy is extra.
+var CloudSync = (function () {
+  const META_KEY = "thlfc_cloud_sync_v1";
+  const ENDPOINT = "/api/sync";
+  let started = false;
+  let timer = null;
+  let inFlight = false;
+  let again = false;
+
+  function readMeta() {
+    try { return JSON.parse(localStorage.getItem(META_KEY) || "{}") || {}; } catch (e) { return {}; }
+  }
+  function writeMeta(m) { try { localStorage.setItem(META_KEY, JSON.stringify(m)); } catch (e) {} }
+
+  function strHash(s) {
+    let h = 5381;
+    for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
+    return String(h >>> 0) + ":" + s.length;
+  }
+  function dataHash(d) { return strHash(JSON.stringify(d || {})); }
+
+  function hasRealData(d) {
+    return !!d && ((Array.isArray(d.accounts) && d.accounts.length > 0) ||
+                   (Array.isArray(d.matches) && d.matches.length > 0));
+  }
+
+  async function call(body) {
+    const res = await fetch(ENDPOINT, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+      cache: "no-store",
+      keepalive: JSON.stringify(body).length < 60000
+    });
+    let out = {};
+    try { out = await res.json(); } catch (e) {}
+    return { status: res.status, body: out };
+  }
+
+  function setStatus(text) {
+    const m = readMeta();
+    m.statusText = text;
+    writeMeta(m);
+    renderUI();
+  }
+
+  function applyRemote(remote) {
+    // Replace this phone's copy with the cloud copy (used for restores and other-device updates)
+    state.data = remote.data;
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(state.data));
+    setHasUserData();
+    const m = readMeta();
+    m.rev = remote.rev;
+    m.syncedHash = dataHash(state.data);
+    m.dirty = false;
+    m.lastSyncAt = new Date().toISOString();
+    writeMeta(m);
+  }
+
+  async function createCode() {
+    const r = await call({ action: "create", data: state.data });
+    if (r.status !== 200 || !r.body.code) throw new Error("create " + r.status);
+    const m = readMeta();
+    m.code = r.body.code;
+    m.rev = r.body.rev;
+    m.syncedHash = dataHash(state.data);
+    m.dirty = false;
+    m.lastSyncAt = new Date().toISOString();
+    m.statusText = "";
+    writeMeta(m);
+    renderUI();
+    showCodeModal(m.code, true);
+  }
+
+  async function push(force) {
+    if (inFlight) { again = true; return; }
+    const m = readMeta();
+    if (!hasRealData(state.data)) return; // never upload an empty tracker
+    inFlight = true;
+    try {
+      if (!m.code) { await createCode(); return; }
+      if (!m.dirty && !force) return;
+      const sentHash = dataHash(state.data);
+      const r = await call({ action: "put", code: m.code, baseRev: m.rev || 0, data: state.data, force: !!force });
+      if (r.status === 200) {
+        const m2 = readMeta();
+        m2.rev = r.body.rev;
+        m2.syncedHash = sentHash;
+        m2.dirty = dataHash(state.data) !== sentHash;
+        m2.lastSyncAt = new Date().toISOString();
+        m2.statusText = "";
+        writeMeta(m2);
+        renderUI();
+      } else if (r.status === 409) {
+        await resolveConflict(r.body);
+      } else {
+        setStatus("Couldn't save to the cloud – will try again.");
+      }
+    } catch (e) {
+      setStatus("Offline – will save to the cloud when you're back online.");
+    } finally {
+      inFlight = false;
+      if (again) { again = false; schedule(500); }
+    }
+  }
+
+  async function resolveConflict(remote) {
+    const useThisPhone = await openSyncDialog({
+      title: "Changed on another device",
+      html: "Your tracker was also updated on another phone or browser. Which version do you want to keep?" +
+            "<div class='hint' style='margin-top:8px;'>Cloud copy last saved: " + fmtTime(remote.updatedAt) + "</div>",
+      okText: "Keep this phone's",
+      cancelText: "Use cloud copy"
+    });
+    if (useThisPhone) {
+      const m = readMeta(); m.rev = remote.rev; writeMeta(m);
+      inFlight = false;
+      await push(true);
+    } else {
+      saveSafetyCopy("thlfc_before_cloud_restore");
+      applyRemote(remote);
+      rerender();
+    }
+  }
+
+  function schedule(ms) {
+    clearTimeout(timer);
+    timer = setTimeout(() => push(false), ms);
+  }
+
+  function onLocalSave() {
+    if (!started) return;
+    const m = readMeta();
+    const h = dataHash(state.data);
+    if (m.syncedHash === h && !m.dirty) return;
+    m.dirty = true;
+    writeMeta(m);
+    schedule(1500);
+  }
+
+  async function start() {
+    started = true;
+    renderUI();
+    window.addEventListener("online", () => schedule(200));
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "hidden" && readMeta().dirty) push(false);
+    });
+    const m = readMeta();
+    try {
+      if (m.code && !m.dirty) {
+        // See if another device has saved a newer version
+        const r = await call({ action: "get", code: m.code });
+        if (r.status === 200 && (r.body.rev || 0) > (m.rev || 0)) {
+          applyRemote(r.body);
+          rerender();
+        } else if (r.status === 404 && hasRealData(state.data)) {
+          const m2 = readMeta(); m2.dirty = true; m2.rev = 0; writeMeta(m2);
+        }
+      }
+      if (m.code && dataHash(state.data) !== readMeta().syncedHash) {
+        const m3 = readMeta(); m3.dirty = true; writeMeta(m3);
+      }
+      await push(false);
+    } catch (e) {
+      setStatus("Offline – will save to the cloud when you're back online.");
+    }
+  }
+
+  async function restoreFromCode(code) {
+    code = String(code || "").trim();
+    if (!code) return;
+    let r;
+    try { r = await call({ action: "get", code }); }
+    catch (e) { alert("Couldn't reach the cloud. Check your connection and try again."); return; }
+    if (r.status === 400) { alert("That doesn't look like a sync code. It should look like KOP-XXXX-XXXX-XXXX."); return; }
+    if (r.status === 404) { alert("No tracker found for that code. Check it and try again."); return; }
+    if (r.status !== 200) { alert("Couldn't restore right now. Please try again."); return; }
+
+    if (hasRealData(state.data)) {
+      const ok = await openSyncDialog({
+        title: "Replace data on this phone?",
+        html: "This phone already has tracker data. Restoring will replace it with the cloud copy " +
+              "(last saved " + fmtTime(r.body.updatedAt) + ").<div class='hint' style='margin-top:8px;'>A backup of this phone's current data is kept just in case.</div>",
+        okText: "Replace",
+        cancelText: "Cancel"
+      });
+      if (!ok) return;
+      saveSafetyCopy("thlfc_before_cloud_restore");
+    }
+    applyRemote(r.body);
+    const m = readMeta();
+    let c = String(code).toUpperCase().replace(/[^A-Z0-9]/g, "");
+    if (c.length === 15 && c.startsWith("KOP")) c = c.slice(3);
+    m.code = "KOP-" + c.slice(0, 4) + "-" + c.slice(4, 8) + "-" + c.slice(8, 12);
+    m.statusText = "";
+    writeMeta(m);
+    alert("Restored ✅");
+    location.reload();
+  }
+
+  function rerender() {
+    try { renderAll(); } catch (e) {}
+    try { renderFixtures(); } catch (e) {}
+    try { updateSetupModeUI(); } catch (e) {}
+    if (state.data.accounts && state.data.accounts.length && state.currentView === "setup") {
+      try { setView("dash"); } catch (e) {}
+    }
+  }
+
+  function fmtTime(iso) {
+    if (!iso) return "never";
+    const d = new Date(iso);
+    if (isNaN(d)) return "never";
+    return d.toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  }
+
+  function renderUI() {
+    const m = readMeta();
+    const codeEl = document.getElementById("cloudSyncCode");
+    const statusEl = document.getElementById("cloudSyncStatus");
+    const hasCodeEls = document.querySelectorAll("[data-cloud-has-code]");
+    hasCodeEls.forEach(el => el.classList.toggle("hidden", !m.code));
+    if (codeEl) codeEl.textContent = m.code || "";
+    if (statusEl) {
+      if (!m.code) statusEl.textContent = hasRealData(state.data)
+        ? "Setting up cloud save…"
+        : "Cloud save starts automatically once you add an account.";
+      else if (m.statusText) statusEl.textContent = m.statusText;
+      else if (m.dirty) statusEl.textContent = "Saving…";
+      else statusEl.textContent = "Saved to the cloud " + fmtTime(m.lastSyncAt);
+    }
+  }
+
+  function copyCode(code) {
+    const done = () => alert("Code copied ✅");
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(code).then(done, () => prompt("Copy your sync code:", code));
+    } else {
+      prompt("Copy your sync code:", code);
+    }
+  }
+
+  function showCodeModal(code, isNew) {
+    openSyncDialog({
+      title: isNew ? "Your data is now saved to the cloud ☁️" : "Your sync code",
+      html: "If you clear your browser or change phone, enter this code to get everything back:" +
+            "<div class='syncCodeBig'>" + code + "</div>" +
+            "<div class='hint'>Take a screenshot or save it somewhere safe. Anyone with this code can see your tracker, so don't share it.</div>",
+      okText: "Copy code",
+      cancelText: "Done"
+    }).then(copy => { if (copy) copyCode(code); });
+  }
+
+  function openSyncDialog({ title, html, okText, cancelText, input }) {
+    return new Promise(resolve => {
+      const dlg = document.getElementById("syncModal");
+      if (!dlg) { resolve(input ? prompt(title) : confirm(title)); return; }
+      document.getElementById("syncModalTitle").textContent = title;
+      document.getElementById("syncModalBody").innerHTML = html || "";
+      const inp = document.getElementById("syncModalInput");
+      inp.classList.toggle("hidden", !input);
+      inp.value = "";
+      const ok = document.getElementById("btnSyncModalOk");
+      const cancel = document.getElementById("btnSyncModalCancel");
+      ok.textContent = okText || "OK";
+      cancel.textContent = cancelText || "Cancel";
+      const finish = (val) => {
+        ok.removeEventListener("click", onOk);
+        cancel.removeEventListener("click", onCancel);
+        dlg.removeEventListener("cancel", onCancel);
+        try { dlg.close(); } catch (e) {}
+        dlg.classList.add("hidden");
+        resolve(val);
+      };
+      const onOk = () => finish(input ? inp.value : true);
+      const onCancel = (e) => { if (e && e.preventDefault) e.preventDefault(); finish(input ? null : false); };
+      ok.addEventListener("click", onOk);
+      cancel.addEventListener("click", onCancel);
+      dlg.addEventListener("cancel", onCancel);
+      dlg.classList.remove("hidden");
+      if (dlg.showModal) dlg.showModal(); else dlg.setAttribute("open", "");
+      if (input) setTimeout(() => inp.focus(), 0);
+    });
+  }
+
+  async function askRestore() {
+    const code = await openSyncDialog({
+      title: "Restore from a sync code",
+      html: "Enter the code you were given (it looks like KOP-XXXX-XXXX-XXXX).",
+      okText: "Restore",
+      cancelText: "Cancel",
+      input: true
+    });
+    if (code) await restoreFromCode(code);
+  }
+
+  function bindUI() {
+    const on = (id, fn) => { const el = document.getElementById(id); if (el) el.addEventListener("click", fn); };
+    on("btnCloudCopy", () => { const c = readMeta().code; if (c) copyCode(c); });
+    on("btnCloudShowCode", () => { const c = readMeta().code; if (c) showCodeModal(c, false); });
+    on("btnCloudRestore", askRestore);
+    on("btnSetupRestore", askRestore);
+  }
+
+  return { start, onLocalSave, bindUI, renderUI, restoreFromCode, _meta: readMeta };
+})();
+
+// Keep a one-off copy of existing data before cloud save is first switched on, in case anything goes wrong.
+function saveSafetyCopy(key) {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) localStorage.setItem(key, JSON.stringify({ savedAt: new Date().toISOString(), data: raw }));
+  } catch (e) {}
+}
+function preCloudSafetyBackup() {
+  try {
+    if (!localStorage.getItem("thlfc_before_cloud_save") && localStorage.getItem(STORAGE_KEY)) {
+      saveSafetyCopy("thlfc_before_cloud_save");
+    }
+  } catch (e) {}
+}
+function requestPersistentStorage() {
+  try {
+    if (navigator.storage && navigator.storage.persist) {
+      navigator.storage.persisted().then(p => { if (!p) navigator.storage.persist(); }).catch(() => {});
+    }
+  } catch (e) {}
+}
 
 // Ensure init runs after DOM
 if (typeof init === "function") {

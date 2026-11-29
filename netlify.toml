@@ -1,0 +1,13 @@
+# Copies the app into dist/ so node_modules isn't published, and deploys the cloud-save function.
+[build]
+  command = "rm -rf dist && mkdir dist && cp -r index.html manifest.json sw.js icon.svg icon-192.png icon-512.png icons dist/"
+  publish = "dist"
+
+[functions]
+  directory = "netlify/functions"
+  node_bundler = "esbuild"
+
+[[headers]]
+  for = "/sw.js"
+  [headers.values]
+    Cache-Control = "no-cache"

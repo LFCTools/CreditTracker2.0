@@ -1,4 +1,4 @@
-const CACHE = "thlfc-single-pwa-v5.5.0-checklist-nav";
+const CACHE = "thlfc-single-pwa-v5.6.0-cloud-save";
 const ASSETS = ["./","./index.html","./manifest.json","./sw.js","./icon.svg",
   "icons/icon-192.png",
   "icons/icon-512.png",
@@ -7,6 +7,8 @@ self.addEventListener("install", (event) => { self.skipWaiting(); event.waitUnti
 self.addEventListener("activate", (event) => { event.waitUntil((async()=>{ const keys=await caches.keys(); await Promise.all(keys.filter(k=>k!==CACHE).map(k=>caches.delete(k))); await self.clients.claim(); })()); });
 self.addEventListener("fetch", (event) => {
   const req = event.request;
+  // Never cache cloud-save requests
+  if (req.method !== "GET" || new URL(req.url).pathname.startsWith("/api/")) return;
   if (req.mode === "navigate") {
     event.respondWith(fetch(req).then(res=>{ const copy=res.clone(); caches.open(CACHE).then(c=>c.put("./index.html", copy)).catch(()=>{}); return res; }).catch(()=>caches.match("./index.html")));
     return;
