@@ -1,0 +1,8 @@
+{
+  "name": "credit-tracker",
+  "private": true,
+  "description": "LFC Tools Credit Tracker – cloud save function dependencies",
+  "dependencies": {
+    "@netlify/blobs": "^8.1.0"
+  }
+}
