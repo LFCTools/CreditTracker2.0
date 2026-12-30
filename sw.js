@@ -1,5 +1,5 @@
-const CACHE = "thlfc-single-pwa-v5.6.0-staffs";
-const ASSETS = ["./","./index.html","./manifest.json","./sw.js","./icon.svg",
+const CACHE = "thlfc-single-pwa-v5.6.1-staffs";
+const ASSETS = ["./","./index.html","./manifest.json","./sw.js",
   "icons/icon-192.png",
   "icons/icon-512.png",
   "icon.svg"];

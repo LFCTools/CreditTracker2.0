@@ -717,6 +717,8 @@ body::before{background-image:radial-gradient(110% 45% at 50% 0,rgba(110,26,70,.
 .breakdownTable th{font-family:var(--font-main)}.breakdownPill{font-family:var(--head);font-size:17px;font-weight:800}
 .topbar{grid-template-columns:auto minmax(0,1fr) auto}.topSelect{min-width:0;flex:0 1 auto}
 [data-theme="light"] .bottomTab.active img{filter:brightness(0) saturate(100%) invert(13%) sepia(94%) saturate(5500%) hue-rotate(343deg) brightness(88%) contrast(105%)}
+#btnInstall{display:block;width:calc(100% - 32px);max-width:568px;margin:10px auto;min-height:44px;border:1px solid var(--primary);border-radius:10px;background:var(--primary);color:#fff;font:700 15px var(--font-main);cursor:pointer}
+#btnInstall[hidden]{display:none}
 </style>
 </head>
 <body>
@@ -738,6 +740,7 @@ body::before{background-image:radial-gradient(110% 45% at 50% 0,rgba(110,26,70,.
       </button>
     </div>
   </header>
+  <button id="btnInstall" type="button" hidden>Add to home screen</button>
   <svg class="skyline" viewBox="-600 376 1800 524" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
 <defs><linearGradient id="sky" gradientUnits="userSpaceOnUse" x1="0" y1="376" x2="0" y2="900"><stop offset="0" stop-color="#0b0e24"/><stop offset=".22" stop-color="#24234f"/><stop offset=".48" stop-color="#8b2a45"/><stop offset=".64" stop-color="#ef7a4a"/></linearGradient>
 <radialGradient id="halo"><stop offset="0" stop-color="#ffefc4" stop-opacity=".75"/><stop offset=".35" stop-color="#ffd58a" stop-opacity=".22"/><stop offset="1" stop-color="#ffd58a" stop-opacity="0"/></radialGradient></defs>
@@ -2540,17 +2543,28 @@ function setupPWA() {
     navigator.serviceWorker.register("./sw.js");
   }
 
+  const btn = $("btnInstall");
+  if (navigator.standalone || matchMedia("(display-mode: standalone)").matches) return;
+  btn.hidden = false;
+
   window.addEventListener("beforeinstallprompt", (e) => {
     e.preventDefault();
     state.deferredPrompt = e;
-    const btn = $("btnInstall");
-    btn.hidden = false;
-    btn.addEventListener("click", async () => {
-      btn.hidden = true;
-      state.deferredPrompt.prompt();
-      await state.deferredPrompt.userChoice;
+  });
+  window.addEventListener("appinstalled", () => { btn.hidden = true; });
+
+  btn.addEventListener("click", async () => {
+    const prompt = state.deferredPrompt;
+    if (prompt) {
       state.deferredPrompt = null;
-    }, { once: true });
+      prompt.prompt();
+      await prompt.userChoice;
+      return;
+    }
+    const ios = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+    alert(ios
+      ? "To install: open this page in Safari, tap Share, then Add to Home Screen."
+      : "To install: open this page in Chrome, tap the ⋮ menu, then Add to Home screen or Install app. If it says Open app, it is already installed.");
   });
 }
 
