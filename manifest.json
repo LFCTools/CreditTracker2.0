@@ -1,11 +1,11 @@
 {
-  "name": "LFC Tools Credit Tracker",
+  "name": "Staffs Ticket Help Credit Tracker",
   "short_name": "CreditTracker",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#000000",
-  "theme_color": "#000000",
+  "background_color": "#09060f",
+  "theme_color": "#09060f",
   "icons": [
     {
       "src": "icons/icon-192.png",
@@ -28,11 +28,6 @@
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"
-    },
-    {
-      "src": "icon.svg",
-      "sizes": "any",
-      "type": "image/svg+xml"
     }
   ]
 }

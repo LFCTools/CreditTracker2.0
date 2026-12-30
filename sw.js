@@ -1,4 +1,4 @@
-const CACHE = "thlfc-single-pwa-v5.5.0-checklist-nav";
+const CACHE = "thlfc-single-pwa-v5.6.0-staffs";
 const ASSETS = ["./","./index.html","./manifest.json","./sw.js","./icon.svg",
   "icons/icon-192.png",
   "icons/icon-512.png",

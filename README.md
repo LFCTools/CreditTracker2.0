@@ -1,6 +1,6 @@
-# LFC Tools Credit Tracker (PWA)
+# Staffs Ticket Help Credit Tracker (PWA)
 
-This repo hosts a **single-file** PWA build of the LFC Tools Credit Tracker.
+This repo hosts a **single-file** PWA build of the Staffs Ticket Help Credit Tracker.
 
 ## Files
 - `index.html` – the entire app (HTML/CSS/JS + embedded fixtures)
